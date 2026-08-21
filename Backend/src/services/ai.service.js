@@ -9,6 +9,20 @@ const ai = new GoogleGenAI({
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
+async function generateContentWithRetry(options, maxRetries = 3) {
+    for (let i = 0; i < maxRetries; i++) {
+        try {
+            return await ai.models.generateContent(options);
+        } catch (error) {
+            console.error(`Gemini API Error (Attempt ${i + 1}/${maxRetries}):`, error.message);
+            if (i === maxRetries - 1) throw error; // Rethrow on last attempt
+            
+            // Wait 3 seconds before retrying if it's a 503 high demand error or timeout
+            await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+    }
+}
+
 function cleanSchema(schema) {
     if (!schema) return schema;
     const { $schema, additionalProperties, ...cleaned } = schema;
@@ -43,13 +57,29 @@ const interviewReportSchema = z.object({
 async function generateInterviewReport({ resume, selfDescription, jobDescription }) {
 
 
-    const prompt = `Generate an interview report for a candidate with the following details:
-                        Resume: ${resume}
-                        Self Description: ${selfDescription}
-                        Job Description: ${jobDescription}
-`
+    const prompt = `You are an expert technical interviewer and career coach.
+    Please generate a highly detailed, personalized, and accurate interview preparation report for a candidate.
 
-    const response = await ai.models.generateContent({
+    CANDIDATE DETAILS:
+    Resume: ${resume}
+    Self Description: ${selfDescription || "Not provided"}
+
+    TARGET JOB:
+    Job Description: ${jobDescription}
+
+    INSTRUCTIONS:
+    1. Analyze the candidate's profile against the job description.
+    2. Provide a 'matchScore' (0-100) indicating how well they fit the role.
+    3. Generate exactly 3 highly relevant 'technicalQuestions' the candidate is likely to be asked based on the job requirements, including the interviewer's intention and a concise model answer.
+    4. Generate exactly 2 'behavioralQuestions' tailored to their experience level, with intentions and concise model answers.
+    5. Identify 'skillGaps' where the candidate lacks skills required by the job description, assigning a severity (low, medium, high).
+    6. Create a highly actionable 3-day 'preparationPlan' focusing on closing the skill gaps and practicing the questions.
+    7. Provide a concise 'title' for this report based on the target role.
+
+    Ensure the answers are deeply technical where appropriate and directly related to the provided job description and resume.
+    `
+
+    const response = await generateContentWithRetry({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
@@ -105,7 +135,7 @@ async function generateResumePdf({ resume, selfDescription, jobDescription }) {
                         The resume should not be so lengthy, it should ideally be 1-2 pages long when converted to PDF. Focus on quality rather than quantity and make sure to include all the relevant information that can increase the candidate's chances of getting an interview call for the given job description.
                     `
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
